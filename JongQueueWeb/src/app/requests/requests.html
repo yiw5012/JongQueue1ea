@@ -1,0 +1,61 @@
+<header class="page-header">
+  <div>
+    <p class="eyebrow">ผู้ดูแลระบบ</p>
+    <h1>จัดการคำขอจอง</h1>
+  </div>
+</header>
+
+<section class="content-card">
+  <div class="table-head">
+    <div>
+      <h2>คำขอรออนุมัติ</h2>
+      <p>{{ pendingBookings.length }} รายการต้องดำเนินการ</p>
+    </div>
+  </div>
+
+  @if (pendingBookings.length === 0) {
+    <div class="empty">ไม่มีคำขอรออนุมัติในขณะนี้</div>
+  }
+
+  @for (item of pendingBookings; track item.id) {
+    <article class="request-row">
+      <div class="request-main">
+        <!-- แสดงทั้งวันที่และช่วงเวลา -->
+        <div class="date-box">
+          <span class="date-label">{{ item.date }}</span>
+          <strong>{{ item.start }}</strong>
+          <small>ถึง {{ item.end }}</small>
+        </div>
+
+        <div class="request-details">
+          <span class="tag">รออนุมัติ</span>
+          <h3>{{ item.destination }}</h3>
+          <p>{{ item.requester }} • {{ item.purpose }} • {{ item.passengers }} คน</p>
+          <small>{{ vehicleName(item.vehicleId) }} ({{ plate(item.vehicleId) }})</small>
+        </div>
+      </div>
+
+      <div class="request-actions">
+        <select [(ngModel)]="assignments[item.id]" aria-label="เลือกคนขับรถ">
+          <option [ngValue]="undefined">-- เลือกคนขับรถ --</option>
+          @for (driver of drivers; track driver.id) {
+            <option [ngValue]="driver.id">{{ driver.name }}</option>
+          }
+        </select>
+
+        <button type="button" class="reject" (click)="reject(item)">
+          ปฏิเสธ
+        </button>
+
+        <!-- บังคับให้เลือกคนขับก่อนจึงจะกดอนุมัติได้ -->
+        <button
+          type="button"
+          class="approve"
+          [disabled]="!assignments[item.id]"
+          (click)="approve(item)">
+          อนุมัติ
+        </button>
+      </div>
+    </article>
+  }
+</section>

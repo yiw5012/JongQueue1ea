@@ -1,0 +1,170 @@
+﻿<header class="page-header">
+  <div>
+    <p class="eyebrow">พนักงาน</p>
+    <h1>จองรถใช้บริการ</h1>
+  </div>
+</header>
+
+<section class="booking-layout single-step">
+  <!-- ขั้นตอนที่ 1: เลือกวันที่และเวลา -->
+  @if (bookingStep === 1) {
+    <div class="form-card booking-step-card">
+      <div class="card-title">
+        <div class="step">1</div>
+        <div>
+          <h2>เลือกวันที่และเวลา</h2>
+          <p>ตรวจสอบช่วงเวลาที่รถว่าง</p>
+        </div>
+      </div>
+
+      <!-- เลือกวันที่ -->
+      <div class="date-section">
+        <label class="section-label">เลือกวันที่</label>
+        <div class="date-strip">
+          @for (option of dateOptions; track option.value) {
+            <button
+              type="button"
+              class="date-tab"
+              [class.selected]="date === option.value"
+              (click)="selectDate(option.value)">
+              <small>{{ option.weekday }}</small>
+              <strong>{{ option.day }}</strong>
+              <span>{{ option.date }}</span>
+            </button>
+          }
+        </div>
+      </div>
+
+      <!-- เลือกช่วงเวลา -->
+      <div class="time-section">
+        <div class="time-label-row">
+          <label class="section-label">เลือกช่วงเวลา</label>
+          @if (timeSlotSelected) {
+            <button type="button" class="clear-time" (click)="clearTimeSelection()">
+              ล้างช่วงเวลา
+            </button>
+          }
+        </div>
+        <p class="time-hint">เลือกชั่วโมงแรกและชั่วโมงสุดท้ายเพื่อเลือกช่วงต่อเนื่องหลายชั่วโมง</p>
+
+        <div class="time-grid">
+          @for (slot of timeSlots; track slot.start) {
+            @let isFull = availableVehicleCountForSlot(slot) === 0;
+            <button
+              type="button"
+              class="time-slot"
+              [class.selected]="isSelectedSlot(slot)"
+              [class.full]="isFull"
+              [disabled]="isFull"
+              (click)="selectTimeSlot(slot)">
+              <strong>{{ slot.start }}</strong>
+              <span>{{ slotStatus(slot) }}</span>
+              <small>ถึง {{ slot.end }}</small>
+            </button>
+          }
+        </div>
+      </div>
+
+      <!-- Footer Step 1 -->
+      <div class="step-footer">
+        <div class="selected-summary">
+          @if (canGoNext) {
+            <strong>{{ date }}</strong>
+            <span>{{ start }} - {{ end }} น. ({{ selectedDurationHours }} ชั่วโมง)</span>
+          } @else {
+            <span>กรุณาเลือกวันที่และช่วงเวลา</span>
+          }
+        </div>
+        <button type="button" class="next-button" [disabled]="!canGoNext" (click)="goToNextStep()">
+          ถัดไป <span>→</span>
+        </button>
+      </div>
+    </div>
+
+  } @else {
+    <!-- ขั้นตอนที่ 2: ข้อมูลการจองและเลือกรถ -->
+    <div class="form-card booking-step-card">
+      <div class="card-title">
+        <div class="step">2</div>
+        <div>
+          <h2>ข้อมูลการจองและรถ</h2>
+          <p>{{ date }} • {{ start }} - {{ end }} น.</p>
+        </div>
+      </div>
+
+      <label>
+        วัตถุประสงค์ *
+        <input [(ngModel)]="purpose" placeholder="เช่น นัดพบลูกค้า / งานประชุม" required />
+      </label>
+
+      <div class="form-grid bottom-grid">
+        <label>
+          สถานที่ปลายทาง *
+          <input [(ngModel)]="destination" placeholder="ระบุสถานที่" required />
+        </label>
+        <label>
+          จำนวนผู้โดยสาร
+          <input type="number" min="1" max="15" [(ngModel)]="passengers" />
+        </label>
+      </div>
+
+      <div class="vehicle-title">
+        <h3>เลือกยานพาหนะ</h3>
+        <p>{{ availableVehicles.length }} คันว่างในช่วงเวลาที่เลือก</p>
+      </div>
+
+      <div class="vehicle-list">
+        @if (activeVehicles.length === 0) {
+          <div class="empty">ไม่มีรถที่เปิดใช้งานในระบบ</div>
+        }
+
+        @for (vehicle of activeVehicles; track vehicle.id) {
+          <!-- เช็กทั้งสถานะรถว่าง และจำนวนที่นั่งต้องเพียงพอกับผู้โดยสาร -->
+          @let isEnoughSeats = vehicle.seats >= (passengers || 1);
+          @let canSelect = isAvailable(vehicle.id) && isEnoughSeats;
+
+          <button
+            type="button"
+            class="vehicle"
+            [class.selected]="selectedVehicleId === vehicle.id"
+            [class.unavailable]="!canSelect"
+            [disabled]="!canSelect"
+            (click)="selectVehicle(vehicle.id)">
+            <span class="car-icon" [style.background]="vehicle.color">▰</span>
+            <span class="vehicle-info">
+              <strong>{{ vehicle.name }}</strong>
+              <small>{{ vehicle.plate }} • {{ vehicle.type }}</small>
+            </span>
+            <span class="seat">♙ {{ vehicle.seats }} ที่นั่ง</span>
+            <span class="status">
+              @if (!isAvailable(vehicle.id)) {
+                ไม่ว่าง
+              } @else if (!isEnoughSeats) {
+                ที่นั่งไม่พอ
+              } @else {
+                ว่าง
+              }
+            </span>
+          </button>
+        }
+      </div>
+
+      <!-- Footer Step 2: บังคับกรอกข้อมูลให้ครบก่อนกดส่ง -->
+      <div class="step-footer two-actions">
+        <button type="button" class="back-button" (click)="goBackToTime()">← ย้อนกลับ</button>
+        <button
+  type="button"
+  class="submit"
+  [disabled]="isSubmitting || !selectedVehicleId || !purpose.trim() || !destination.trim()"
+  (click)="submitBooking()">
+  @if (isSubmitting) {
+    <span class="btn-spinner"></span>
+    กำลังส่งคำขอ...
+  } @else {
+    ส่งคำขอจองรถ <span>→</span>
+  }
+</button>
+      </div>
+    </div>
+  }
+</section>

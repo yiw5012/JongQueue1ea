@@ -1,0 +1,127 @@
+<!-- แถบโหลดข้อมูลด้านบนสุด -->
+<!-- หน้าจอหมุนๆ ขณะกำลังโหลดข้อมูลจากระบบ -->
+@if (isLoading) {
+  <div class="loading-overlay">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <p>กำลังโหลดข้อมูล...</p>
+    </div>
+  </div>
+}
+
+<div class="app-shell">
+  <!-- แถบเมนูหลัก (ซ้ายบนคอมฯ / ล่างบนมือถือ) -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">JQ</div>
+      <div>
+        <strong>JongQueue</strong>
+        <small>ระบบจองรถส่วนกลาง</small>
+      </div>
+    </div>
+
+    <nav>
+      <a routerLink="/booking" routerLinkActive="active">
+        <span>🚗</span>
+        <span class="nav-text">จองรถใช้บริการ</span>
+      </a>
+
+      <a routerLink="/schedule" routerLinkActive="active">
+        <span>📅</span>
+        <span class="nav-text">ตารางเดินรถ</span>
+      </a>
+
+      <!-- แสดงเมนูจัดการคำขอเฉพาะผู้ดูแลระบบ (Admin) -->
+      @if (isAdmin) {
+        <a routerLink="/requests" routerLinkActive="active">
+          <span>📋</span>
+          <span class="nav-text">จัดการคำขอ</span>
+          @if (pendingCount > 0) {
+            <b>{{ pendingCount }}</b>
+          }
+        </a>
+      }
+    </nav>
+
+    <!-- การ์ดสถานะการเชื่อมต่อ LINE OA / ผู้ใช้งาน -->
+    <div class="oa-card">
+      <div class="oa-icon">LINE</div>
+      <div class="oa-info">
+        @if (currentUser) {
+          <strong>{{ currentUser.displayName }}</strong>
+          <small><i></i>เชื่อมต่อ LINE แล้ว</small>
+        } @else {
+          <strong>ยังไม่เข้าสู่ระบบ</strong>
+          <button type="button" class="line-login-btn" (click)="loginWithLine()">
+            เข้าสู่ระบบ LINE
+          </button>
+        }
+      </div>
+    </div>
+  </aside>
+
+  <!-- พื้นที่เนื้อหาหลัก -->
+  <main class="main-area">
+    <!-- แถบเครื่องมือด้านบน (สลับสิทธิ์ / รีเฟรช / แจ้งเตือน) -->
+    <div class="utility-bar">
+      <div class="user-badge">
+        @if (currentUser) {
+          <span class="avatar">{{ currentUser.displayName.slice(0, 1) || 'U' }}</span>
+          <span class="user-name">{{ currentUser.displayName }}</span>
+        } @else {
+          <button type="button" class="mobile-login-btn" (click)="loginWithLine()">
+            เข้าสู่ระบบ LINE
+          </button>
+        }
+      </div>
+
+      <div class="utility-actions">
+        <button type="button" class="icon-btn" title="รีเฟรชข้อมูล" (click)="refreshData()">
+          ↻
+        </button>
+
+        <div class="bell-wrapper">
+          <button type="button" class="icon-btn bell" title="การแจ้งเตือน" (click)="toggleNotifications()">
+            🔔
+            @if (notifications.length > 0) {
+              <span>{{ notifications.length }}</span>
+            }
+          </button>
+
+          <!-- กล่องแจ้งเตือนแบบ Dropdown -->
+          @if (showNotifications) {
+            <div class="notification-dropdown">
+              <div class="dropdown-head">
+                <strong>การแจ้งเตือนล่าสุด</strong>
+                <button type="button" (click)="showNotifications = false">✕</button>
+              </div>
+              @if (notifications.length === 0) {
+                <div class="empty-noti">ไม่มีรายการแจ้งเตือน</div>
+              }
+              @for (noti of notifications; track noti.id) {
+                <div class="noti-item">
+                  <span class="noti-icon">{{ noti.icon }}</span>
+                  <div>
+                    <strong>{{ noti.title }}</strong>
+                    <p>{{ noti.text }}</p>
+                    <small>{{ noti.time }}</small>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+
+    <!-- จุดแสดงหน้าย่อย (Booking / Schedule / Requests) -->
+    <div class="page-content">
+      <router-outlet></router-outlet>
+    </div>
+  </main>
+</div>
+
+<!-- กล่องข้อความแจ้งเตือนมุมขวาล่าง (Toast) -->
+@if (toastMessage) {
+  <div class="toast">{{ toastMessage }}</div>
+}

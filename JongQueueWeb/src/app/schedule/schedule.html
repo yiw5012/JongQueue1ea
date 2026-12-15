@@ -1,0 +1,48 @@
+<header>
+  <div>
+    <p class="eyebrow">ตารางประจำวัน</p>
+    <h1>ตารางงานวันนี้</h1>
+  </div>
+</header>
+<section class="schedule-layout">
+  <div class="content-card schedule-card">
+    <div class="table-head">
+      <div>
+        <h2>ตารางงานวันนี้</h2>
+        <p>{{ today }}</p>
+      </div>
+    </div>
+    @for (item of todaySchedule; track item.id) {
+    <article class="schedule-row">
+      <div class="time">
+        {{ item.start }}<small>ถึง {{ item.end }}</small>
+      </div>
+      <div class="timeline"></div>
+      <div class="schedule-info">
+        <h3>{{ item.destination }}</h3>
+        <p>{{ item.purpose }} • {{ item.requester }}</p>
+        <div class="chips">
+          <span>▰ {{ vehicleName(item.vehicleId) }} ({{ plate(item.vehicleId) }})</span><span>♙ {{
+            driverName(item.driverId) }}</span>
+        </div>
+      </div>
+    </article>
+    }
+    @if (todaySchedule.length === 0) {
+    <div class="empty">วันนี้ยังไม่มีงานที่อนุมัติ</div>
+    }
+  </div>
+  <aside class="notification-card">
+    <h2>การแจ้งเตือน</h2>
+    @for (note of notifications; track note.id) {
+    <div class="notification">
+      <span>{{ note.icon }}</span>
+      <div>
+        <strong>{{ note.title }}</strong>
+        <p>{{ note.text }}</p>
+        <small>{{ note.time }}</small>
+      </div>
+    </div>
+    }
+  </aside>
+</section>
