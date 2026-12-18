@@ -31,7 +31,13 @@
             "server": "src/main.server.ts",
             "outputMode": "server",
             "security": {
-              "allowedHosts": []
+              "allowedHosts": [
+                "settle-wealth-aqua-apt.trycloudflare.com",
+                "toolkit-velvet-techniques-tiles.trycloudflare.com",
+                "vhs-identified-lonely-raid.trycloudflare.com",
+                "0.0.0.0",
+                "localhost"
+              ]
             },
             "ssr": {
               "entry": "src/server.ts"
@@ -64,7 +70,10 @@
         "serve": {
           "builder": "@angular/build:dev-server",
           "options": {
-            "allowedHosts": ["settle-wealth-aqua-apt.trycloudflare.com"]
+            "allowedHosts": [
+              "5vgt7d3c-4200.asse.devtunnels.ms"
+
+            ]
           },
           "configurations": {
             "production": {

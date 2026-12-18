@@ -39,6 +39,7 @@ export class Schedule implements OnDestroy {
   }
 
   get todaySchedule() {
+    if (!Array.isArray(this.bookings)) return [];
     return this.bookings
       .filter((item) => item.date === this.today && item.status === 'อนุมัติแล้ว')
       .sort((a, b) => a.start.localeCompare(b.start));

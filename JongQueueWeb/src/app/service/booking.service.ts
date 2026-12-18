@@ -1,7 +1,7 @@
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, PLATFORM_ID, inject } from '@angular/core';
-import { BehaviorSubject, Observable, catchError, finalize, forkJoin, of, timeout } from 'rxjs';
+import { BehaviorSubject, Observable, catchError, finalize, forkJoin, map, of, timeout } from 'rxjs';
 import { environment } from '../../environments/environment';
 
 // ==========================================
@@ -41,6 +41,7 @@ export interface BookingRequest {
   destination: string;
   passengers: number;
   status: BookingStatus;
+  statusThai?: string;
   driverId?: string;
 }
 
@@ -112,13 +113,10 @@ export class BookingService {
   async initLine(): Promise<void> {
     if (!isPlatformBrowser(this.platformId)) return;
 
-    // 1. โหลดข้อมูลรถและการจองทันทีโดยไม่ต้องรอ LINE Init (ตัว loadData จะจัดการเปิด/ปิดหมุนเอง)
-    this.loadData();
-
     if (typeof liff === 'undefined') return;
 
     try {
-      // 2. เชื่อมต่อ LINE LIFF ในพื้นหลัง (ไม่เปิด loading ค้างไว้ตรงนี้)
+      // 1. เชื่อมต่อ LINE LIFF
       await liff.init({ liffId: this.liffId });
 
       if (!liff.isLoggedIn()) {
@@ -134,6 +132,7 @@ export class BookingService {
         return;
       }
 
+      // 2. โหลดข้อมูลหลังจากล็อกอิน LINE เรียบร้อยแล้วเท่านั้น
       this.authenticateUser();
     } catch {
       this.toast('ไม่สามารถเชื่อมต่อระบบ LINE Login ได้');
@@ -173,7 +172,7 @@ export class BookingService {
     // 1. จุดนี้คือจุดที่สั่งให้หน้าจอเริ่มหมุน (true)
     this.loading$.next(true);
     const safetyTimer = isPlatformBrowser(this.platformId)
-      ? window.setTimeout(() => this.loading$.next(false), 4000)
+      ? window.setTimeout(() => this.loading$.next(false), 8500)
       : null;
     forkJoin({
       vehicles: this.http.get<Vehicle[]>(`${this.apiUrl}/vehicles`, options).pipe(
@@ -184,9 +183,10 @@ export class BookingService {
         timeout(8000),
         catchError(() => of([]))
       ),
-      bookings: this.http.get<BookingRequest[]>(`${this.apiUrl}/bookings`, options).pipe(
+      bookings: this.http.get<{ bookings: BookingRequest[]; pagination: any }>(`${this.apiUrl}/bookings`, options).pipe(
         timeout(8000),
-        catchError(() => of([]))
+        catchError(() => of({ bookings: [], pagination: {} })),
+        map((res) => res.bookings)
       ),
       notifications: this.http.get<RawNotification[]>(`${this.apiUrl}/notifications`, options).pipe(
         timeout(8000),
@@ -194,7 +194,10 @@ export class BookingService {
       ),
     })
       // 2. จุดนี้คือจุดที่ "ปลดล็อกเป็น false" (หยุดหมุน) เมื่อโหลดเสร็จหรือครบ 8 วินาที
-      .pipe(finalize(() => this.loading$.next(false)))
+      .pipe(finalize(() => {
+        if (safetyTimer) window.clearTimeout(safetyTimer);
+        this.loading$.next(false);
+      }))
       .subscribe(({ vehicles, drivers, bookings, notifications }) => {
         this.vehicles$.next(vehicles);
         this.drivers$.next(drivers);

@@ -77,6 +77,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   get pendingCount(): number {
+    if (!Array.isArray(this.bookings)) return 0;
     return this.bookings.filter((item) => item.status === 'รออนุมัติ').length;
   }
 

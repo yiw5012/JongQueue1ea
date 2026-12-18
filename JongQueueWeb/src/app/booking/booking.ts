@@ -16,6 +16,17 @@ interface DateOption {
   weekday: string;
 }
 
+interface VehicleAvailability {
+  vehicleId: string;
+  vehicleName: string;
+  isAvailable: boolean;
+}
+
+// สถานะการจองที่ถือว่ายังใช้งานรถอยู่ (ขัดแย้งกับการจองใหม่)
+const BOOKED_STATUSES = ['รออนุมัติ', 'อนุมัติแล้ว', 'assigned', 'approved', 'pending'];
+// สถานะที่ถือว่าจองไม่สำเร็จ (ไม่ขัดแย้ง)
+const CANCELLED_STATUSES = ['ปฏิเสธ', 'can', 'cancelled', 'rejected'];
+
 @Component({
   selector: 'app-booking',
   standalone: true,
@@ -60,6 +71,8 @@ export class Booking implements OnInit, OnDestroy {
     if (this.dateOptions.length > 0) {
       this.date = this.dateOptions[0].value;
     }
+
+    // โหลดข้อมูลจะถูกจัดการโดย initLine() → authenticateUser() หลังจากล็อกอิน LINE เรียบร้อยแล้ว
 
     this.subscriptions.add(
       this.service.vehicles$.subscribe((items) => {
@@ -122,6 +135,8 @@ export class Booking implements OnInit, OnDestroy {
   selectDate(value: string): void {
     this.date = value;
     this.clearTimeSelection();
+    // รีเฟรชข้อมูลการจองเมื่อเปลี่ยนวันที่ เพื่อให้สถานะรถถูกต้องเสมอ
+    this.service.loadData();
   }
 
   clearTimeSelection(): void {
@@ -152,13 +167,26 @@ export class Booking implements OnInit, OnDestroy {
       if (!rangeStart || !rangeEnd) return;
 
       // ตรวจสอบว่าในช่วงเวลาที่ลากคลุม มีรถว่างอย่างน้อย 1 คันตลอดทั้งช่วงหรือไม่
-      const hasAvailableCar = this.activeVehicles.some((vehicle) =>
-        this.isAvailableAt(vehicle.id, rangeStart.start, rangeEnd.end)
-      );
+      const availability = this.getAvailableVehicles(rangeStart.start, rangeEnd.end);
+      const hasAvailableCar = availability.some((v) => v.isAvailable);
 
       if (!hasAvailableCar) {
-        this.service.toast('ช่วงเวลาที่เลือกมีบางชั่วโมงที่รถถูกจองเต็มแล้ว');
+        this.service.toast(
+          `ไม่มีรถคันไหนว่างครบช่วง ${rangeStart.start}-${rangeEnd.end} น. กรุณาเลือกช่วงเวลาอื่น`
+        );
         return;
+      }
+
+      // แจ้งเตือนถ้ามีรถว่างไม่ครบทุกคันในช่วงเวลาที่เลือก
+      const availableCount = availability.filter((v) => v.isAvailable).length;
+      if (availableCount < this.activeVehicles.length) {
+        const availableNames = availability
+          .filter((v) => v.isAvailable)
+          .map((v) => v.vehicleName)
+          .join(', ');
+        this.service.toast(
+          `ช่วงนี้มีรถว่าง ${availableCount} คัน (${availableNames}) รถคันอื่นถูกจองไปแล้วบางชั่วโมง`
+        );
       }
 
       this.start = rangeStart.start;
@@ -182,6 +210,13 @@ export class Booking implements OnInit, OnDestroy {
     return this.activeVehicles.filter((vehicle) => this.isAvailable(vehicle.id));
   }
 
+  // เรียงรถที่ว่างในช่วงเวลาที่เลือกขึ้นมาก่อน ตามด้วยรถที่ไม่ว่าง
+  get sortedVehicles(): Vehicle[] {
+    const available = this.activeVehicles.filter((vehicle) => this.isAvailable(vehicle.id));
+    const unavailable = this.activeVehicles.filter((vehicle) => !this.isAvailable(vehicle.id));
+    return [...available, ...unavailable];
+  }
+
   get canGoNext(): boolean {
     return Boolean(this.date && this.timeSlotSelected && this.start && this.end);
   }
@@ -193,20 +228,31 @@ export class Booking implements OnInit, OnDestroy {
     return Math.max(0, endHour - startHour);
   }
 
-  isAvailableAt(vehicleId: string, start: string, end: string): boolean {
+  // ตรวจสอบว่ารถคันหนึ่งว่างในช่วงเวลาหรือไม่ (ใช้ภายใน)
+  private isVehicleAvailable(vehicleId: string, start: string, end: string): boolean {
+    if (!Array.isArray(this.bookings)) return true; // ข้อมูลยังไม่โหลด ให้ถือว่าว่าง (ปลอดภัยกว่า)
     return !this.bookings.some(
       (item) =>
         String(item.vehicleId) === String(vehicleId) &&
         item.date === this.date &&
-        item.status !== 'ปฏิเสธ' &&
+        BOOKED_STATUSES.includes(item.status) &&
         start < item.end &&
         end > item.start
     );
   }
 
+  // คืนค่ารายชื่อรถทั้งหมดพร้อมสถานะว่างในช่วงเวลาที่ระบุ
+  getAvailableVehicles(start: string, end: string): VehicleAvailability[] {
+    return this.activeVehicles.map((vehicle) => ({
+      vehicleId: vehicle.id,
+      vehicleName: vehicle.name,
+      isAvailable: this.isVehicleAvailable(vehicle.id, start, end),
+    }));
+  }
+
   isAvailable(vehicleId: string): boolean {
     if (!this.date || !this.start || !this.end) return true;
-    return this.isAvailableAt(vehicleId, this.start, this.end);
+    return this.isVehicleAvailable(vehicleId, this.start, this.end);
   }
 
   isSelectedSlot(slot: TimeSlot): boolean {
@@ -214,15 +260,25 @@ export class Booking implements OnInit, OnDestroy {
   }
 
   availableVehicleCountForSlot(slot: TimeSlot): number {
-    return this.activeVehicles.filter((vehicle) =>
-      this.isAvailableAt(vehicle.id, slot.start, slot.end)
+    return this.getAvailableVehicles(slot.start, slot.end).filter(
+      (v) => v.isAvailable
     ).length;
+  }
+
+  getAvailableVehicleNames(slot: TimeSlot): string[] {
+    return this.getAvailableVehicles(slot.start, slot.end)
+      .filter((v) => v.isAvailable)
+      .map((v) => v.vehicleName);
   }
 
   slotStatus(slot: TimeSlot): string {
     if (!this.activeVehicles.length) return 'ไม่มีรถใช้งาน';
     const count = this.availableVehicleCountForSlot(slot);
-    return count === 0 ? 'ถูกจองแล้ว' : `ว่าง ${count} คัน`;
+    if (count === 0) return 'ถูกจองแล้ว';
+    const names = this.getAvailableVehicleNames(slot);
+    return count >= this.activeVehicles.length
+      ? `ว่างทั้งหมด ${count} คัน`
+      : `ว่าง ${count} คัน (${names.join(', ')})`;
   }
 
   // ==========================================
@@ -289,13 +345,17 @@ export class Booking implements OnInit, OnDestroy {
     this.isSubmitting = true;
     request.subscribe({
       next: (booking) => {
-        this.bookings = [...this.bookings, booking];
+        this.bookings = [...(Array.isArray(this.bookings) ? this.bookings : []), booking];
         this.resetFormAfterSubmit();
         this.service.toast('ส่งคำขอจองเรียบร้อยแล้ว');
       },
       error: (response) => {
         this.isSubmitting = false;
-        this.service.toast(response.error?.error || 'ไม่สามารถส่งคำขอจองได้');
+        if (response.status === 409) {
+          this.service.toast('รถคันนี้ถูกจองไปแล้ว กรุณาเลือกรถคันอื่นหรือช่วงเวลาอื่น');
+        } else {
+          this.service.toast(response.error?.error || 'ไม่สามารถส่งคำขอจองได้');
+        }
       },
     });
   }

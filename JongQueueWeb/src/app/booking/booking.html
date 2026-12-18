@@ -104,13 +104,13 @@
         </label>
         <label>
           จำนวนผู้โดยสาร
-          <input type="number" min="1" max="15" [(ngModel)]="passengers" />
+          <input type="number" min="1" max="15" [(ngModel)]="passengers" (ngModelChange)="onPassengersChange()" />
         </label>
       </div>
 
       <div class="vehicle-title">
         <h3>เลือกยานพาหนะ</h3>
-        <p>{{ availableVehicles.length }} คันว่างในช่วงเวลาที่เลือก</p>
+        <p>{{ availableVehicles.length }} จาก {{ activeVehicles.length }} คันว่างในช่วงเวลาที่เลือก รถที่ว่างจะแสดงก่อน</p>
       </div>
 
       <div class="vehicle-list">
@@ -118,7 +118,7 @@
           <div class="empty">ไม่มีรถที่เปิดใช้งานในระบบ</div>
         }
 
-        @for (vehicle of activeVehicles; track vehicle.id) {
+        @for (vehicle of sortedVehicles; track vehicle.id) {
           <!-- เช็กทั้งสถานะรถว่าง และจำนวนที่นั่งต้องเพียงพอกับผู้โดยสาร -->
           @let isEnoughSeats = vehicle.seats >= (passengers || 1);
           @let canSelect = isAvailable(vehicle.id) && isEnoughSeats;

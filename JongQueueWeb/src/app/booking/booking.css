@@ -214,6 +214,15 @@ h1 {
   font-size: 10px;
   color: #2f8063;
   margin-top: 3px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  max-width: 70px;
 }
 
 .time-slot small {

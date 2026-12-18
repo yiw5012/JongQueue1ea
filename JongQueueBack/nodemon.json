@@ -1,0 +1,7 @@
+{
+  "watch": ["app.ts", "*.ts"],
+  "ext": "ts,json",
+  "ignore": ["node_modules", "dist", "*.test.ts", "*.spec.ts"],
+  "exec": "npx tsx app.ts",
+  "delay": "1000ms"
+}

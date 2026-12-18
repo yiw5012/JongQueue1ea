@@ -1,5 +1,14 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config();
 import express from "express";
+
+// แสดงค่า Environment Variables ที่โหลดได้ (สำหรับ debug)
+console.log("[Server] Environment variables loaded:");
+console.log("[Server]   PORT:", process.env.PORT);
+console.log("[Server]   ALLOWED_ORIGIN:", process.env.ALLOWED_ORIGIN);
+console.log("[Server]   LINE_CHANNEL_ID:", process.env.LINE_CHANNEL_ID ? "***" + process.env.LINE_CHANNEL_ID.slice(-4) : "NOT SET");
+console.log("[Server]   FIREBASE_PROJECT_ID:", process.env.FIREBASE_PROJECT_ID);
+console.log("[Server]   NODE_ENV:", process.env.NODE_ENV);
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -7,15 +16,24 @@ import { randomUUID } from "node:crypto";
 import rateLimit from "express-rate-limit";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import type { FirebaseFirestoreError } from "firebase-admin/firestore";
 
-const serviceAccountPath = join(dirname(fileURLToPath(import.meta.url)), "config", "firebase-adminsdk-fbsvc-cdfa15f3d7.json");
-const serviceAccount = JSON.parse(readFileSync(serviceAccountPath, "utf8"));
+let serviceAccount: any;
+let db: FirebaseFirestore.Firestore;
 
-if (!getApps().length) {
-  initializeApp({ credential: cert(serviceAccount), projectId: serviceAccount.project_id });
+try {
+  const serviceAccountPath = join(dirname(fileURLToPath(import.meta.url)), "config", "firebase-adminsdk-fbsvc-cdfa15f3d7.json");
+  serviceAccount = JSON.parse(readFileSync(serviceAccountPath, "utf8"));
+
+  if (!getApps().length) {
+    initializeApp({ credential: cert(serviceAccount), projectId: serviceAccount.project_id });
+  }
+
+  db = getFirestore();
+} catch (error: any) {
+  console.error("Firebase initialization failed:", error.message);
+  process.exit(1);
 }
-
-const db = getFirestore();
 
 const normalizeVehicle = (doc: FirebaseFirestore.QueryDocumentSnapshot, index: number) => {
   const data = doc.data();
@@ -35,22 +53,36 @@ const normalizeVehicle = (doc: FirebaseFirestore.QueryDocumentSnapshot, index: n
 export const app = express();
 app.use(express.json());
 
-// Rate limiting: จำกัด 100 คำขอต่อ IP ต่อ 15 นาที
+// Rate limiting: จำกัด 1000 คำขอต่อ IP ต่อ 15 นาที (สำหรับ development)
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 1000,
   message: { error: "ส่งคำขอมากเกินไป กรุณาลองใหม่ภายหลัง" },
   standardHeaders: true,
   legacyHeaders: false,
 });
+// ยกเว้น endpoint ตรวจสอบสภาพระบบจาก rate limit
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, projectId: serviceAccount.project_id });
+});
 app.use(limiter);
 
-// CORS: อนุยาตเฉพาะโดเมนที่กำหนดใน environment variable
+
+
+// CORS: อนุญาตโดเมนที่กำหนดใน environment variable หรือโดเมน trycloudflare แบบไดนามิก
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "http://localhost:4200";
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
+  const origin = req.header("Origin") || "";
+  // อนุญาต trycloudflare, devtunnels และ localhost (สำหรับ development เปลี่ยน URL บ่อย)
+  const isTryCloudflare = origin.endsWith(".trycloudflare.com");
+  const isDevTunnels = origin.endsWith(".devtunnels.ms");
+  const isLocalhost = origin.startsWith("http://localhost:") || origin.includes("0.0.0.0");
+  const allowedOrigin = isTryCloudflare || isDevTunnels || isLocalhost ? origin : ALLOWED_ORIGIN;
+
+  res.header("Access-Control-Allow-Origin", allowedOrigin);
   res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
   res.header("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
+  res.header("Access-Control-Allow-Credentials", "true");
   res.header("X-Content-Type-Options", "nosniff");
   res.header("X-Frame-Options", "DENY");
   res.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -66,16 +98,35 @@ type AuthenticatedUser = {
   phone: string;
 };
 
+// สถานะภาษาไทยสำหรับใช้ร่วมกันในทุก route (ย้ายออกมาระดับ module)
+const thaiStatus: Record<string, string> = {
+  pending: "รออนุมัติ",
+  approved: "อนุมัติแล้ว",
+  assigned: "อนุมัติแล้ว",
+  completed: "อนุมัติแล้ว",
+  can: "ปฏิเสธ",
+  cancelled: "ปฏิเสธ",
+  vacant: "ว่าง",
+  full: "เต็ม",
+};
+
+
 const verifyLineToken = async (idToken: string) => {
   const channelId = process.env.LINE_CHANNEL_ID;
-  if (!channelId) throw new Error("LINE_CHANNEL_ID is not configured");
+  console.log("[LINE Auth] Channel ID configured:", channelId ? "yes (length: " + channelId.length + ")" : "no");
+  if (!channelId) throw new Error("LINE_CHANNEL_ID is not configured in .env");
   const response = await fetch("https://api.line.me/oauth2/v2.1/verify", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
   });
-  if (!response.ok) throw new Error("Invalid LINE ID token");
-  return await response.json() as { sub: string; name?: string; picture?: string };
+  const responseText = await response.text();
+  console.log("[LINE Auth] Verify response status:", response.status);
+  if (!response.ok) {
+    console.log("[LINE Auth] Verify response body:", responseText);
+    throw new Error("Invalid LINE ID token (status: " + response.status + ")");
+  }
+  return JSON.parse(responseText) as { sub: string; name?: string; picture?: string };
 };
 
 const findUserByLineId = async (lineUserId: string) => {
@@ -114,12 +165,56 @@ const requireAdmin = (req: express.Request, res: express.Response, next: express
   next();
 };
 
+// API สำหรับดึงคำขอรออนุมัติ (สำหรับแอดมิน)
+app.get("/api/requests", requireLineAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const pendingStatuses = ["pending", "รออนุมัติ"];
+    const snapshot = await db.collection("bookings")
+      .where("status", "in", pendingStatuses)
+      .get();
+    const requests = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      const rawStatus = String(data.status ?? "pending");
+      return {
+        id: data.bookingId ?? doc.id,
+        requesterId: data.requesterId ?? "",
+        requester: data.requesterName ?? data.requester ?? "",
+        requesterLineUserId: data.requesterLineUserId ?? "",
+        date: data.date ?? "",
+        start: data.startTime ?? data.start ?? "",
+        end: data.endTime ?? data.end ?? "",
+        destination: data.destination ?? "",
+        purpose: data.purpose ?? "",
+        phone: data.phone ?? "",
+        passengers: Number(data.passengers ?? 1),
+        status: rawStatus,
+        statusThai: thaiStatus[rawStatus] ?? "รออนุมัติ",
+        vehicleId: data.vehicleId ?? "",
+        vehiclePlateNumber: data.vehiclePlateNumber ?? "",
+        driverId: data.driverId ? String(data.driverId) : undefined,
+        driverName: data.driverName,
+      };
+    });
+    res.json({ requests });
+  } catch (error) { next(error); }
+});
+
+
+// --- LINE Authentication Endpoint ---
 app.post("/api/auth/me", async (req, res, next) => {
   try {
     const idToken = req.body.idToken;
-    if (!idToken) return res.status(400).json({ error: "ไม่พบ LINE ID Token" });
+    console.log("[LINE Auth] /api/auth/me called, idToken present:", !!idToken);
+    
+    if (!idToken) {
+      return res.status(400).json({ error: "ไม่พบ LINE ID Token" });
+    }
+    
     const verified = await verifyLineToken(idToken);
+    console.log("[LINE Auth] Token verified, sub:", verified.sub);
+    
     let user = await findUserByLineId(verified.sub);
+    
     if (!user) {
       const doc = await db.collection("users").add({
         lineUserId: verified.sub,
@@ -132,13 +227,15 @@ app.post("/api/auth/me", async (req, res, next) => {
       });
       user = { id: doc.id, displayName: verified.name ?? "", lineUserId: verified.sub, role: "user", phone: "", active: true };
     }
+    
     res.json(user);
-  } catch (error) { next(error); }
+  } catch (error) {
+    console.log("[LINE Auth] Authentication error:", error instanceof Error ? error.message : error);
+    res.status(401).json({ error: "Authentication failed" });
+  }
 });
 
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, projectId: serviceAccount.project_id });
-});
+
 
 app.get("/api/users", requireLineAuth, requireAdmin, async (_req, res, next) => {
   try {
@@ -147,7 +244,7 @@ app.get("/api/users", requireLineAuth, requireAdmin, async (_req, res, next) => 
   } catch (error) { next(error); }
 });
 
-app.get("/api/notifications", async (_req, res, next) => {
+app.get("/api/notifications", requireLineAuth, async (_req, res, next) => {
   try {
     const snapshot = await db.collection("notifications").orderBy("createdAt", "desc").limit(20).get();
     res.json(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), createdAt: doc.data().createdAt?.toDate?.().toISOString?.() ?? null })));
@@ -162,7 +259,7 @@ app.get("/api/vehicles", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get("/api/drivers", async (_req, res, next) => {
+app.get("/api/drivers", requireLineAuth, async (_req, res, next) => {
   try {
     const snapshot = await db.collection("drivers").get();
     if (snapshot.empty) return res.json([]);
@@ -173,31 +270,50 @@ app.get("/api/drivers", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get("/api/bookings", async (_req, res, next) => {
+app.get("/api/bookings", requireLineAuth, async (req, res, next) => {
   try {
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 50));
+    const offset = (page - 1) * limit;
+
     const snapshot = await db.collection("bookings").orderBy("date").get();
-    const thaiStatus: Record<string, string> = { pending: "รออนุมัติ", approved: "อนุมัติแล้ว", assigned: "อนุมัติแล้ว", completed: "อนุมัติแล้ว", can: "ปฏิเสธ", cancelled: "ปฏิเสธ", รออนุมัติ: "รออนุมัติ", อนุมัติแล้ว: "อนุมัติแล้ว", ปฏิเสธ: "ปฏิเสธ" };
-    res.json(snapshot.docs.map((doc, index) => {
-      const data = doc.data();
-      return {
-        id: data.bookingId ?? doc.id,
-        requesterId: data.requesterId ?? "",
-        requester: data.requesterName ?? data.requester ?? "",
-        requesterLineUserId: data.requesterLineUserId ?? "",
-        date: data.date ?? "",
-        start: data.startTime ?? data.start ?? "",
-        end: data.endTime ?? data.end ?? "",
-        destination: data.destination ?? "",
-        purpose: data.purpose ?? "",
-        phone: data.phone ?? "",
-        passengers: Number(data.passengers ?? 1),
-        status: thaiStatus[String(data.status)] ?? "รออนุมัติ",
-        vehicleId: data.vehicleId ?? "",
-        vehiclePlateNumber: data.vehiclePlateNumber ?? "",
-        driverId: data.driverId ? Number(data.driverId) : undefined,
-        driverName: data.driverName,
-      };
-    }));
+    const allDocs = snapshot.docs;
+
+    const paginatedDocs = allDocs.slice(offset, offset + limit);
+
+    res.json({
+      bookings: paginatedDocs.map((doc) => {
+        const data = doc.data();
+        const rawStatus = String(data.status ?? "pending");
+        return {
+          id: data.bookingId ?? doc.id,
+          requesterId: data.requesterId ?? "",
+          requester: data.requesterName ?? data.requester ?? "",
+          requesterLineUserId: data.requesterLineUserId ?? "",
+          date: data.date ?? "",
+          start: data.startTime ?? data.start ?? "",
+          end: data.endTime ?? data.end ?? "",
+          destination: data.destination ?? "",
+          purpose: data.purpose ?? "",
+          phone: data.phone ?? "",
+          passengers: Number(data.passengers ?? 1),
+          status: rawStatus,
+          statusThai: thaiStatus[rawStatus] ?? "รออนุมัติ",
+          vehicleId: data.vehicleId ?? "",
+          vehiclePlateNumber: data.vehiclePlateNumber ?? "",
+          driverId: data.driverId ? String(data.driverId) : undefined,
+          driverName: data.driverName,
+        };
+      }),
+      pagination: {
+        page,
+        limit,
+        total: allDocs.length,
+        totalPages: Math.ceil(allDocs.length / limit),
+        hasNext: offset + limit < allDocs.length,
+        hasPrev: page > 1,
+      },
+    });
   } catch (error) { next(error); }
 });
 
@@ -208,6 +324,14 @@ app.post("/api/bookings", requireLineAuth, async (req, res, next) => {
       return res.status(400).json({ error: "กรุณากรอกข้อมูลจองให้ครบถ้วน" });
     }
     if (body.end <= body.start) return res.status(400).json({ error: "เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น" });
+
+    // ตรวจสอบว่าไม่ใช่วันที่ย้อนหลัง
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const bookingDate = new Date(body.date + "T00:00:00");
+    if (bookingDate < today) {
+      return res.status(400).json({ error: "ไม่สามารถจองรถในวันที่ย้อนหลังได้" });
+    }
 
     const existing = await db.collection("bookings")
       .where("date", "==", body.date)
@@ -283,7 +407,8 @@ app.post("/api/bookings", requireLineAuth, async (req, res, next) => {
       purpose: booking.purpose,
       passengers: booking.passengers,
       vehicleId: booking.vehicleId,
-      status: "รออนุมัติ",
+      status: "pending",
+      statusThai: "รออนุมัติ",
     });
   } catch (error) { next(error); }
 });
@@ -375,11 +500,29 @@ app.patch("/api/bookings/:id/reject", requireLineAuth, requireAdmin, async (req,
       driverId: null,
       createdAt: now,
     });
+    await db.collection("notifications").doc().set({
+      bookingId: req.params.id,
+      targetType: "user",
+      targetUserId: booking?.requesterId ?? "",
+      lineUserId: booking?.requesterLineUserId ?? "",
+      event: "booking_rejected",
+      status: "pending",
+      payload: { destination: booking?.destination, date: booking?.date, startTime: booking?.startTime, endTime: booking?.endTime },
+      scheduledAt: null,
+      sentAt: null,
+      retryCount: 0,
+      error: null,
+      createdAt: now,
+    });
     res.json({ ok: true, status: "can" });
   } catch (error) { next(error); }
 });
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(error);
-  res.status(500).json({ error: "ไม่สามารถเชื่อมต่อ Firebase ได้" });
+  console.error("Server Error:", error);
+  const isDev = process.env.NODE_ENV !== "production";
+  res.status(500).json({
+    error: isDev && error instanceof Error ? error.message : "เกิดข้อผิดพลาดในระบบ",
+    ...(isDev && error instanceof Error && { stack: error.stack }),
+  });
 });

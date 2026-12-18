@@ -27,11 +27,16 @@ export class Requests implements OnInit, OnDestroy {
   drivers: Driver[] = [];
   role: UserRole = 'user';
 
+  // สถานะที่ถือว่ารออนุมัติ (รองรับทั้งภาษาไทยและภาษาอังกฤษ)
+  private readonly PENDING_STATUSES = ['รออนุมัติ', 'pending'];
+
   // --- สถานะควบคุมฟอร์มและการทำงาน ---
   assignments: Record<string | number, string> = {};
   processingIds = new Set<string | number>(); // เก็บ ID รายการที่กำลังกดอนุมัติ/ปฏิเสธ เพื่อป้องกันการกดซ้ำ
 
   ngOnInit(): void {
+    // โหลดข้อมูลจะถูกจัดการโดย initLine() → authenticateUser() หลังจากล็อกอิน LINE เรียบร้อยแล้ว
+
     this.subscriptions.add(
       this.service.bookings$.subscribe((items) => (this.bookings = items))
     );
@@ -55,7 +60,8 @@ export class Requests implements OnInit, OnDestroy {
   // ==========================================
 
   get pendingBookings(): BookingRequest[] {
-    return this.bookings.filter((item) => item.status === 'รออนุมัติ');
+    if (!Array.isArray(this.bookings)) return [];
+    return this.bookings.filter((item) => this.PENDING_STATUSES.includes(item.status));
   }
 
   isProcessing(id: string | number): boolean {
@@ -128,6 +134,7 @@ export class Requests implements OnInit, OnDestroy {
     status: 'อนุมัติแล้ว' | 'ปฏิเสธ',
     driverId?: string
   ): void {
+    if (!Array.isArray(this.bookings)) return;
     const updatedList = this.bookings.map((booking) =>
       booking.id === bookingId
         ? { ...booking, status, ...(driverId ? { driverId } : {}) }

@@ -35,3 +35,8 @@ yarn-error.log*"JongQueueBack/config/*.json"
 JongQueueBack/config/*.json 
 firebase-adminsdk-*.json 
 .env 
+JongQueueBack/.env
+.gitignore
+JongQueueBack/.gitignore
+JongQueueWeb/src/environments/environment.prod.ts
+JongQueueWeb/src/environments/environment.ts
